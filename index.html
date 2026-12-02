@@ -1,0 +1,224 @@
+
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scanner - Emmanuel & Naomie</title>
+  <script src="https://unpkg.com/html5-qrcode"></script>
+
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      background: #f7f3eb;
+      text-align: center;
+      padding: 20px;
+      color: #333;
+    }
+
+    .carte {
+      background: white;
+      max-width: 500px;
+      margin: 20px auto;
+      padding: 25px;
+      border-radius: 15px;
+      box-shadow: 0 3px 12px #0002;
+    }
+
+    h2 { color: #a77b36; }
+
+    button, select {
+      padding: 13px;
+      margin: 8px;
+      border-radius: 8px;
+      font-size: 16px;
+    }
+
+    button {
+      background: #a77b36;
+      color: white;
+      border: 0;
+      cursor: pointer;
+    }
+
+    select { width: 90%; }
+
+    #lecteur {
+      width: 100%;
+      margin: 20px auto;
+    }
+
+    #message {
+      margin-top: 15px;
+      padding: 12px;
+      border-radius: 8px;
+      overflow-wrap: anywhere;
+    }
+  </style>
+</head>
+
+<body>
+  <div class="carte">
+    <h2>EMMANUEL & NAOMIE</h2>
+    <h3>Scanner des invitations</h3>
+
+    <p>Sélectionnez votre caméra.</p>
+
+    <select id="camera">
+      <option value="">Recherche des caméras...</option>
+    </select>
+
+    <br>
+
+    <button id="demarrer" onclick="demarrerScanner()">
+      Démarrer le scanner
+    </button>
+
+    <button id="arreter" onclick="arreterScanner()" disabled>
+      Arrêter
+    </button>
+
+    <div id="lecteur"></div>
+    <div id="message">Initialisation...</div>
+  </div>
+
+  <script>
+    const URL_APPS_SCRIPT = "COLLER_ICI_URL_APPS_SCRIPT_EXEC";
+
+    let scanner = null;
+    let resultatWindow = null;
+    let actif = false;
+
+    const message = document.getElementById('message');
+    const selectCamera = document.getElementById('camera');
+
+    function afficher(texte, couleur) {
+      message.textContent = texte;
+      message.style.background = couleur || '#eee';
+    }
+
+    async function chargerCameras() {
+      try {
+        const cameras = await Html5Qrcode.getCameras();
+        selectCamera.innerHTML = '';
+
+        cameras.forEach((camera, index) => {
+          const option = document.createElement('option');
+          option.value = camera.id;
+          option.textContent = camera.label || 'Caméra ' + (index + 1);
+          selectCamera.appendChild(option);
+        });
+
+        afficher(
+          cameras.length + ' caméra(s) détectée(s).',
+          '#d9f2df'
+        );
+
+      } catch (erreur) {
+        afficher('Erreur caméra : ' + erreur, '#f8d7da');
+      }
+    }
+
+    async function demarrerScanner() {
+      if (URL_APPS_SCRIPT.includes('COLLER_ICI')) {
+        afficher('Adresse Apps Script non configurée.', '#f8d7da');
+        return;
+      }
+
+      if (actif) return;
+
+      resultatWindow = window.open('about:blank', 'resultatInvitation');
+
+      if (!resultatWindow) {
+        afficher('Autorisez les fenêtres pop-up.', '#f8d7da');
+        return;
+      }
+
+      const cameraId = selectCamera.value;
+
+      if (!cameraId) {
+        resultatWindow.close();
+        afficher('Sélectionnez une caméra.', '#f8d7da');
+        return;
+      }
+
+      scanner = new Html5Qrcode('lecteur');
+
+      try {
+        await scanner.start(
+          cameraId,
+          { fps: 10, qrbox: { width: 250, height: 250 } },
+
+          async function(codeLu) {
+            if (!actif) return;
+
+            actif = false;
+
+            document.getElementById('arreter').disabled = true;
+            document.getElementById('demarrer').disabled = false;
+
+            afficher('QR code détecté : ' + codeLu, '#d9f2df');
+
+            try {
+              await scanner.stop();
+
+              const destination = URL_APPS_SCRIPT +
+                '?action=verify&code=' +
+                encodeURIComponent(codeLu);
+
+              resultatWindow.location.href = destination;
+
+              afficher(
+                'Code transmis. Consultez le résultat dans l’autre onglet.',
+                '#d9f2df'
+              );
+
+            } catch (erreur) {
+              afficher('Erreur de lecture : ' + erreur, '#f8d7da');
+            }
+          },
+
+          function() {}
+        );
+
+        actif = true;
+
+        document.getElementById('demarrer').disabled = true;
+        document.getElementById('arreter').disabled = false;
+
+        afficher('Scanner actif. Présentez un QR code.', '#d9f2df');
+
+      } catch (erreur) {
+        actif = false;
+
+        if (resultatWindow && !resultatWindow.closed) {
+          resultatWindow.close();
+        }
+
+        document.getElementById('demarrer').disabled = false;
+        document.getElementById('arreter').disabled = true;
+
+        afficher('Impossible de démarrer : ' + erreur, '#f8d7da');
+      }
+    }
+
+    async function arreterScanner() {
+      if (scanner && actif) {
+        actif = false;
+        await scanner.stop();
+      }
+
+      document.getElementById('demarrer').disabled = false;
+      document.getElementById('arreter').disabled = true;
+
+      if (resultatWindow && !resultatWindow.closed) {
+        resultatWindow.close();
+      }
+
+      afficher('Scanner arrêté.');
+    }
+
+    window.addEventListener('load', chargerCameras);
+  </script>
+</body>
+</html>
