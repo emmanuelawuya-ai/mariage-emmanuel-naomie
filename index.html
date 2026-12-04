@@ -27,7 +27,7 @@
 
     h2 { color: #a77b36; }
 
-    button, select {
+    button, select, input {
       padding: 13px;
       margin: 8px;
       border-radius: 8px;
@@ -41,11 +41,22 @@
       cursor: pointer;
     }
 
-    select { width: 90%; }
+    button:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
+    select, input[type="file"] {
+      width: 90%;
+    }
 
     #lecteur {
       width: 100%;
       margin: 20px auto;
+    }
+
+    #lecteurImage {
+      display: none;
     }
 
     #message {
@@ -53,6 +64,12 @@
       padding: 12px;
       border-radius: 8px;
       overflow-wrap: anywhere;
+    }
+
+    .separation {
+      margin: 25px 0;
+      border-top: 1px solid #ddd;
+      padding-top: 15px;
     }
   </style>
 </head>
@@ -79,15 +96,35 @@
     </button>
 
     <div id="lecteur"></div>
+
+    <div class="separation">
+      <h3>Scanner depuis une image</h3>
+      <p>Sélectionnez une image QR enregistrée sur cet ordinateur.</p>
+
+      <input
+        type="file"
+        id="imageQR"
+        accept="image/*"
+      >
+
+      <br>
+
+      <button id="lireImage" onclick="scannerImage()">
+        Lire le QR depuis une image
+      </button>
+    </div>
+
+    <div id="lecteurImage"></div>
     <div id="message">Initialisation...</div>
   </div>
 
   <script>
-    const URL_APPS_SCRIPT = "https://script.google.com/macros/s/AKfycbzg0v7jvPcvy0u1u3ThtZXnNfrDnBLDzkd-JRQ2SrTG6vPy5OIWd1xWZpLH5T0pYzatKQ/exec";
+    const URL_APPS_SCRIPT =
+      "https://script.google.com/macros/s/AKfycbzg0v7jvPcvy0u1u3ThtZXnNfrDnBLDzkd-JRQ2SrTG6vPy5OIWd1xWZpLH5T0pYzatKQ/exec";
 
     let scanner = null;
-    let resultatWindow = null;
     let actif = false;
+    let traitementEnCours = false;
 
     const message = document.getElementById('message');
     const selectCamera = document.getElementById('camera');
@@ -105,7 +142,8 @@
         cameras.forEach((camera, index) => {
           const option = document.createElement('option');
           option.value = camera.id;
-          option.textContent = camera.label || 'Caméra ' + (index + 1);
+          option.textContent =
+            camera.label || 'Caméra ' + (index + 1);
           selectCamera.appendChild(option);
         });
 
@@ -119,26 +157,36 @@
       }
     }
 
+    function transmettreCode(codeLu, fenetre) {
+      const destination = URL_APPS_SCRIPT +
+        '?action=verify&code=' +
+        encodeURIComponent(codeLu);
+
+      afficher(
+        'QR code lu. Transmission du code en cours...',
+        '#d9f2df'
+      );
+
+      fenetre.location.href = destination;
+    }
+
     async function demarrerScanner() {
-      if (URL_APPS_SCRIPT.includes('COLLER_ICI')) {
-        afficher('Adresse Apps Script non configurée.', '#f8d7da');
-        return;
-      }
-
-      if (actif) return;
-
-      resultatWindow = window.open('about:blank', 'resultatInvitation');
-
-      if (!resultatWindow) {
-        afficher('Autorisez les fenêtres pop-up.', '#f8d7da');
-        return;
-      }
+      if (actif || traitementEnCours) return;
 
       const cameraId = selectCamera.value;
 
       if (!cameraId) {
-        resultatWindow.close();
         afficher('Sélectionnez une caméra.', '#f8d7da');
+        return;
+      }
+
+      const fenetre = window.open(
+        'about:blank',
+        'resultatInvitation'
+      );
+
+      if (!fenetre) {
+        afficher('Autorisez les fenêtres pop-up.', '#f8d7da');
         return;
       }
 
@@ -147,34 +195,34 @@
       try {
         await scanner.start(
           cameraId,
-          { fps: 10, qrbox: { width: 250, height: 250 } },
+          {
+            fps: 10,
+            qrbox: { width: 250, height: 250 }
+          },
 
           async function(codeLu) {
-            if (!actif) return;
+            if (!actif || traitementEnCours) return;
 
+            traitementEnCours = true;
             actif = false;
 
             document.getElementById('arreter').disabled = true;
             document.getElementById('demarrer').disabled = false;
 
-            afficher('QR code détecté : ' + codeLu, '#d9f2df');
-
             try {
               await scanner.stop();
-
-              const destination = URL_APPS_SCRIPT +
-                '?action=verify&code=' +
-                encodeURIComponent(codeLu);
-
-              resultatWindow.location.href = destination;
-
-              afficher(
-                'Code transmis. Consultez le résultat dans l’autre onglet.',
-                '#d9f2df'
-              );
+              transmettreCode(codeLu, fenetre);
 
             } catch (erreur) {
-              afficher('Erreur de lecture : ' + erreur, '#f8d7da');
+              if (!fenetre.closed) fenetre.close();
+
+              afficher(
+                'Erreur de lecture : ' + erreur,
+                '#f8d7da'
+              );
+
+            } finally {
+              traitementEnCours = false;
             }
           },
 
@@ -186,36 +234,113 @@
         document.getElementById('demarrer').disabled = true;
         document.getElementById('arreter').disabled = false;
 
-        afficher('Scanner actif. Présentez un QR code.', '#d9f2df');
+        afficher(
+          'Scanner actif. Présentez un QR code.',
+          '#d9f2df'
+        );
 
       } catch (erreur) {
         actif = false;
 
-        if (resultatWindow && !resultatWindow.closed) {
-          resultatWindow.close();
-        }
+        if (!fenetre.closed) fenetre.close();
 
         document.getElementById('demarrer').disabled = false;
         document.getElementById('arreter').disabled = true;
 
-        afficher('Impossible de démarrer : ' + erreur, '#f8d7da');
+        afficher(
+          'Impossible de démarrer : ' + erreur,
+          '#f8d7da'
+        );
       }
     }
 
     async function arreterScanner() {
       if (scanner && actif) {
         actif = false;
-        await scanner.stop();
+
+        try {
+          await scanner.stop();
+        } catch (erreur) {
+          afficher('Erreur à l’arrêt : ' + erreur, '#f8d7da');
+        }
       }
 
       document.getElementById('demarrer').disabled = false;
       document.getElementById('arreter').disabled = true;
 
-      if (resultatWindow && !resultatWindow.closed) {
-        resultatWindow.close();
+      afficher('Scanner arrêté.', '#eee');
+    }
+
+    async function scannerImage() {
+      const fichier = document.getElementById('imageQR').files[0];
+
+      if (!fichier) {
+        afficher(
+          'Veuillez d’abord sélectionner une image QR.',
+          '#f8d7da'
+        );
+        return;
       }
 
-      afficher('Scanner arrêté.');
+      if (traitementEnCours) return;
+
+      const fenetre = window.open(
+        'about:blank',
+        'resultatInvitation'
+      );
+
+      if (!fenetre) {
+        afficher('Autorisez les fenêtres pop-up.', '#f8d7da');
+        return;
+      }
+
+      document.getElementById('lireImage').disabled = true;
+      traitementEnCours = true;
+
+      let lecteurImage = null;
+
+      try {
+        if (actif && scanner) {
+          actif = false;
+          await scanner.stop();
+
+          document.getElementById('arreter').disabled = true;
+          document.getElementById('demarrer').disabled = false;
+        }
+
+        afficher('Lecture de l’image QR en cours...', '#eee');
+
+        lecteurImage = new Html5Qrcode('lecteurImage');
+
+        const codeLu = await lecteurImage.scanFile(fichier, true);
+
+        await lecteurImage.clear();
+        lecteurImage = null;
+
+        document.getElementById('imageQR').value = '';
+
+        transmettreCode(codeLu, fenetre);
+
+      } catch (erreur) {
+        if (lecteurImage) {
+          try {
+            await lecteurImage.clear();
+          } catch (e) {}
+        }
+
+        if (!fenetre.closed) fenetre.close();
+
+        afficher(
+          'QR code introuvable dans cette image. Essayez une image plus nette.',
+          '#f8d7da'
+        );
+
+        document.getElementById('imageQR').value = '';
+
+      } finally {
+        traitementEnCours = false;
+        document.getElementById('lireImage').disabled = false;
+      }
     }
 
     window.addEventListener('load', chargerCameras);
